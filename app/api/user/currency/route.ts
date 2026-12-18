@@ -1,3 +1,4 @@
+import { checkApiLimit } from "@/lib/api-limit";
 import { connectDB } from "@/lib/mongodb";
 import User from "@/models/User";
 import { getServerSession } from "next-auth";
@@ -14,6 +15,7 @@ import {
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "read");
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
     }
@@ -33,6 +35,7 @@ export async function GET() {
 export async function PUT(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
     }
@@ -43,7 +46,7 @@ export async function PUT(req: Request) {
     const user = await User.findOneAndUpdate(
       { googleId: session.user.id },
       { preferredCurrency: currency },
-      { new: true }
+      { returnDocument: "after" }
     ).lean();
 
     if (!user) {

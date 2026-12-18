@@ -1,3 +1,4 @@
+vi.mock("@/lib/api-limit", () => ({ checkApiLimit: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const { session, model, chain } = vi.hoisted(() => {
   const chain = { select: vi.fn(), sort: vi.fn(), skip: vi.fn(), limit: vi.fn(), lean: vi.fn() };
@@ -61,7 +62,7 @@ describe("private investment API", () => {
   });
   it("scopes updates and deletes inside their database conditions", async () => {
     expect((await PUT(request("PUT", { id, record }))).status).toBe(200);
-    expect(model.findOneAndUpdate).toHaveBeenCalledWith({ _id: id, userId: "owner", currency: "₹" }, { $set: record }, { new: true, runValidators: true });
+    expect(model.findOneAndUpdate).toHaveBeenCalledWith({ _id: id, userId: "owner", currency: "₹" }, { $set: record }, { returnDocument: "after", runValidators: true });
     expect((await DELETE(request("DELETE", { id }))).status).toBe(200);
     expect(model.findOneAndDelete).toHaveBeenCalledWith({ _id: id, userId: "owner" });
   });

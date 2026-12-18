@@ -35,10 +35,4 @@ export type InvestmentRecord = InvestmentInput & { id: string };
 export type InvestmentSummary = { investedCents: number; valuedInvestedCents: number; currentValueCents: number; premiumsCents: number; valuedCount: number; investmentCount: number; insuranceCount: number };
 export type InvestmentPage = { currency: string; records: InvestmentRecord[]; total: number; page: number; pages: number; summary: InvestmentSummary };
 export const EMPTY_INVESTMENT_SUMMARY: InvestmentSummary = { investedCents: 0, valuedInvestedCents: 0, currentValueCents: 0, premiumsCents: 0, valuedCount: 0, investmentCount: 0, insuranceCount: 0 };
-export function amountToCents(value: string): number | null {
-  if (!value.trim()) return null;
-  if (!/^\d+$|^\d+\.\d{1,2}$/.test(value)) return NaN;
-  const [whole, fraction = ""] = value.split(".");
-  const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  return Number.isSafeInteger(result) ? result : NaN;
-}
+export { amountToCents } from "./money";

@@ -7,6 +7,7 @@ import { refundTotal, type ExpenseDetails } from "@/lib/expense-details";
 import { useCurrency } from "./CurrencyProvider";
 export default function RefundModal({ expense, onClose, onSaved }: { expense: ExpenseDetails & { _id: string; amount: number; description: string }; onClose: () => void; onSaved: () => void }) {
   const remaining = Math.round((expense.amount - refundTotal(expense)) * 100) / 100;
+  const [requestId] = useState(() => crypto.randomUUID());
   const [kind, setKind] = useState("full");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(localDateKey);
@@ -17,7 +18,7 @@ export default function RefundModal({ expense, onClose, onSaved }: { expense: Ex
   async function submit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const res = await fetch("/api/expenses", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: expense._id, amount: kind === "full" ? remaining.toFixed(2) : amount, date, source }) });
+      const res = await fetch("/api/expenses", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId, id: expense._id, amount: kind === "full" ? remaining.toFixed(2) : amount, date, source }) });
       const data = await res.json();
       if (!res.ok) { setError(data.error === "Invalid request body" ? "Check the amount, date and source." : data.error); return; }
       onSaved(); onClose();

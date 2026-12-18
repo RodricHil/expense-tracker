@@ -1,3 +1,5 @@
+vi.mock("@/lib/api-limit", () => ({ checkApiLimit: vi.fn() }));
+vi.mock("@/lib/card-transaction", () => ({ withCardTransaction: (_id: string, write: () => Promise<Response>) => write() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -250,7 +252,7 @@ describe("GET /api/expenses — §G.4 pagination and date filtering", () => {
     );
     expenseModel.aggregate.mockResolvedValue([
       {
-        allTime: [{ _id: null, amount: 999.994 }],
+        net: 39.17,
         refunds: [{ _id: null, amount: 3.33 }],
         rangeTotal: [{ _id: null, amount: 42.5, count: 137 }],
         byType: [{ _id: "food", amount: 42.5 }],
@@ -278,7 +280,7 @@ describe("GET /api/expenses — §G.4 pagination and date filtering", () => {
     expect(body.summary.rangeTotal).toBe(42.5);
     expect(body.summary.refundTotal).toBe(3.33);
     expect(body.summary.netRangeTotal).toBe(39.17);
-    expect(body.summary.allTimeTotal).toBe(999.99);
+    expect(body.summary.allTimeTotal).toBe(42.5);
     expect(body.summary.byType).toEqual([{ type: "food", amount: 42.5 }]);
     expect(body.summary.byDay).toEqual([{ date: "2026-08-01", amount: 42.5 }]);
   });
@@ -374,7 +376,7 @@ describe("PUT /api/expenses — ownership", () => {
     expect(expenseModel.findOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ _id: VICTIM_EXPENSE_ID, ...ownerFilter() }),
       expect.any(Object),
-      expect.objectContaining({ new: true })
+      expect.objectContaining({ returnDocument: "after" })
     );
   });
 
@@ -562,12 +564,8 @@ describe("GET /api/expenses — payment filter", () => {
       expect.objectContaining({ ...ownerFilter(), cardId: CARD_ID })
     );
     const pipeline = expenseModel.aggregate.mock.calls[0][0];
-    expect(pipeline[0]).toEqual({ $match: ownerFilter() });
-    const facets = pipeline[1].$facet;
-    for (const key of ["rangeTotal", "byType", "byMode", "byDay"]) {
-      expect(facets[key][0].$match).toMatchObject({ cardId: CARD_ID });
-    }
-    expect(JSON.stringify(facets.allTime)).not.toContain("card");
+    expect(pipeline[0].$match).toEqual({ ...ownerFilter(), cardId: CARD_ID });
+    expect(expenseModel.aggregate.mock.calls[1][0][0].$match).toEqual(ownerFilter());
   });
 
   it("applies a method-only filter without a card condition", async () => {
@@ -603,27 +601,28 @@ describe("GET /api/expenses — payment filter", () => {
 describe("refunds and personal categories — ownership and amount protection", () => {
   it("rejects refunds without a session before querying", async () => {
     getServerSession.mockResolvedValue(null);
-    expect((await PATCH(jsonRequest("PATCH", { id: VICTIM_EXPENSE_ID, amount: "10", date: "2026-10-09", source: "Store" }))).status).toBe(401);
+    expect((await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", id: VICTIM_EXPENSE_ID, amount: "10", date: "2026-10-09", source: "Store" }))).status).toBe(401);
     expect(expenseModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
   it("records refunds with an owner and atomic remaining-amount condition", async () => {
     signIn(); expenseModel.findOneAndUpdate.mockResolvedValue({});
-    const res = await PATCH(jsonRequest("PATCH", { id: VICTIM_EXPENSE_ID, amount: "10.25", date: "2026-10-09", source: "Store" }));
+    const res = await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", id: VICTIM_EXPENSE_ID, amount: "10.25", date: "2026-10-09", source: "Store" }));
     expect(res.status).toBe(200);
     const [filter, update] = expenseModel.findOneAndUpdate.mock.calls[0];
     expect(filter).toMatchObject({ _id: VICTIM_EXPENSE_ID, ...ownerFilter() });
+    expect(filter["refunds.requestId"]).toEqual({ $ne: update.$push.refunds.requestId });
     expect(filter.$expr.$lte[0].$add).toContain(1025);
     expect(update).toMatchObject({ $push: { refunds: { cents: 1025, source: "Store" } } });
     expect(update).not.toHaveProperty("amount");
   });
   it("rejects an excessive refund when the conditional update matches nothing", async () => {
     signIn(); expenseModel.findOneAndUpdate.mockResolvedValue(null);
-    expect((await PATCH(jsonRequest("PATCH", { id: VICTIM_EXPENSE_ID, amount: "100", date: "2026-10-09", source: "Store" }))).status).toBe(400);
+    expect((await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", id: VICTIM_EXPENSE_ID, amount: "100", date: "2026-10-09", source: "Store" }))).status).toBe(400);
   });
   it("rejects negative refunds and operator ids without a write", async () => {
     signIn();
     for (const body of [{ id: VICTIM_EXPENSE_ID, amount: "-10" }, { id: { $ne: null }, amount: "10" }]) {
-      expect((await PATCH(jsonRequest("PATCH", { ...body, date: "2026-10-09", source: "Store" }))).status).toBe(400);
+      expect((await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", ...body, date: "2026-10-09", source: "Store" }))).status).toBe(400);
     }
     expect(expenseModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
@@ -641,7 +640,9 @@ describe("refunds and personal categories — ownership and amount protection", 
   });
   it("prevents edits reducing a purchase below its recorded refunds", async () => {
     signIn(); expenseModel.findOneAndUpdate.mockResolvedValue(null);
-    await PUT(jsonRequest("PUT", { ...validBody, id: VICTIM_EXPENSE_ID }));
+    expenseModel.exists.mockResolvedValueOnce({ _id: VICTIM_EXPENSE_ID });
+    const response = await PUT(jsonRequest("PUT", { ...validBody, id: VICTIM_EXPENSE_ID }));
+    expect(response.status).toBe(409);
     expect(expenseModel.findOneAndUpdate.mock.calls[0][0].$expr).toEqual({ $lte: [{ $sum: "$refunds.cents" }, 4250] });
   });
 });
@@ -682,10 +683,7 @@ describe("GET /api/expenses — shared category filter", () => {
     await GET(new Request("https://example.test/api/expenses?category=food&mode=cash&from=2026-10-01&to=2026-10-30"));
     const filter = expenseModel.find.mock.calls[0][0];
     expect(filter).toMatchObject({ ...ownerFilter(), type: "food", mode: "cash" });
-    const facets = expenseModel.aggregate.mock.calls[0][0][1].$facet;
-    for (const key of ["rangeTotal", "refunds", "byType", "byMode", "byDay"]) {
-      expect(facets[key][0].$match).toEqual({ type: "food", mode: "cash", date: filter.date });
-    }
+    expect(expenseModel.aggregate.mock.calls[0][0][0].$match).toMatchObject({ ...ownerFilter(), type: "food", mode: "cash", date: filter.date });
   });
 });
 
@@ -697,8 +695,7 @@ describe("GET /api/expenses — combined legacy and personal category", () => {
     expect(optionModel.find).toHaveBeenCalledWith({ userId: OWNER_SUB, kind: "category" });
     const type = { $in: ["bills", `custom:${VICTIM_EXPENSE_ID}`] };
     expect(expenseModel.find.mock.calls[0][0]).toMatchObject({ ...ownerFilter(), type });
-    const facets = expenseModel.aggregate.mock.calls[0][0][1].$facet;
-    for (const key of ["rangeTotal", "refunds", "byType", "byMode", "byDay"]) expect(facets[key][0].$match.type).toEqual(type);
+    expect(expenseModel.aggregate.mock.calls[0][0][0].$match).toMatchObject({ ...ownerFilter(), type });
   });
 });
 
@@ -712,5 +709,27 @@ describe("expense ownership without an email fallback", () => {
     signIn();
     const response = await POST(new Request("https://example.test/api/expenses", { method: "POST", headers: { Origin: "https://attacker.test", "Content-Type": "application/json" }, body: JSON.stringify(validBody) }));
     expect(response.status).toBe(403); expect(expenseModel.create).not.toHaveBeenCalled();
+  });
+});
+
+it("rejects oversized bodies even without a Content-Length header", async () => {
+  signIn();
+  const response = await POST(jsonRequest("POST", { ...validBody, extra: "a".repeat(65536) }));
+  expect(response.status).toBe(413);
+  expect(expenseModel.create).not.toHaveBeenCalled();
+});
+
+it("accepts a retry only for the same owner and refund payload", async () => {
+  signIn();
+  const requestId = crypto.randomUUID();
+  expenseModel.findOneAndUpdate.mockResolvedValueOnce(null);
+  expenseModel.exists.mockResolvedValueOnce({ _id: VICTIM_EXPENSE_ID });
+  const response = await PATCH(jsonRequest("PATCH", {
+    requestId, id: VICTIM_EXPENSE_ID, amount: "10", date: "2026-10-09", source: "Store",
+  }));
+  expect(response.status).toBe(200);
+  expect(expenseModel.exists).toHaveBeenCalledWith({
+    _id: VICTIM_EXPENSE_ID, ...ownerFilter(),
+    refunds: { $elemMatch: { requestId, cents: 1000, date: expect.any(Date), source: "Store" } },
   });
 });

@@ -1,3 +1,4 @@
+vi.mock("@/lib/api-limit", () => ({ checkApiLimit: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const { session, count, find, update, exists } = vi.hoisted(() => ({ session: vi.fn(), count: vi.fn(), find: vi.fn(), update: vi.fn(), exists: vi.fn() }));
 vi.mock("next-auth", () => ({ getServerSession: session }));

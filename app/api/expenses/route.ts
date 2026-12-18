@@ -1,3 +1,6 @@
+import { expenseCents } from "@/lib/money";
+import { withCardTransaction } from "@/lib/card-transaction";
+import { checkApiLimit } from "@/lib/api-limit";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import mongoose from "mongoose";
@@ -49,6 +52,7 @@ async function assertOwnCard(
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
 
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
@@ -61,26 +65,29 @@ export async function POST(req: Request) {
       expenseCreateSchema.parse(await parseJsonBody(req));
 
     await connectDB();
-    await assertOwnCard(session, cardId, mode === "online" && details.onlineMethod === "upi" && details.upiSource === "rupay-credit");
-    await assertCategory(session, type);
+    const write = async () => {
+      await assertOwnCard(session, cardId, mode === "online" && details.onlineMethod === "upi" && details.upiSource === "rupay-credit");
+      await assertCategory(session, type);
 
-    const expense = await Expense.create({
-      // Stable id: new rows never carry an email as their owner key.
-      userId: ownerId(session),
-      date,
-      description,
-      quantity: quantity ?? null,
-      mode,
-      cardId,
-      type,
-      ...details,
-      amount: mongoose.Types.Decimal128.fromString(amount),
-    });
+      const expense = await Expense.create({
+        // Stable id: new rows never carry an email as their owner key.
+        userId: ownerId(session),
+        date,
+        description,
+        quantity: quantity ?? null,
+        mode,
+        cardId,
+        type,
+        ...details,
+        amount: mongoose.Types.Decimal128.fromString(amount),
+      });
 
-    return Response.json({
-      ...expense.toObject(),
-      amount: parseFloat(expense.amount.toString()),
-    });
+      return Response.json({
+        ...expense.toObject(),
+        amount: parseFloat(expense.amount.toString()),
+      });
+    };
+    return await (cardId ? withCardTransaction(session.user.id, write) : write());
   } catch (error) {
     return handleRouteError(error);
   }
@@ -105,6 +112,7 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "read");
 
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
@@ -123,6 +131,7 @@ export async function GET(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
 
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
@@ -152,6 +161,7 @@ export async function DELETE(req: Request) {
 export async function PUT(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
 
     if (!session?.user?.email || !session.user.id) {
       return unauthorized();
@@ -161,36 +171,42 @@ export async function PUT(req: Request) {
       expenseUpdateSchema.parse(await parseJsonBody(req));
 
     await connectDB();
-    await assertOwnCard(session, cardId, mode === "online" && details.onlineMethod === "upi" && details.upiSource === "rupay-credit");
-    await assertCategory(session, type, id);
+    const write = async () => {
+      await assertOwnCard(session, cardId, mode === "online" && details.onlineMethod === "upi" && details.upiSource === "rupay-credit");
+      await assertCategory(session, type, id);
 
-    const updatedExpense = await Expense.findOneAndUpdate(
-      {
-        _id: id,
-        $expr: { $lte: [{ $sum: "$refunds.cents" }, Math.round(Number(amount) * 100)] },
-        ...ownerFilter(session), // ownership check, still enforced in the query
-      },
-      {
-        date,
-        description,
-        quantity: quantity ?? null,
-        mode,
-        cardId,
-        type,
-        ...details,
-        amount: mongoose.Types.Decimal128.fromString(amount),
-      },
-      { new: true }
-    );
+      const updatedExpense = await Expense.findOneAndUpdate(
+        {
+          _id: id,
+          $expr: { $lte: [{ $sum: "$refunds.cents" }, expenseCents(amount)] },
+          ...ownerFilter(session), // ownership check, still enforced in the query
+        },
+        {
+          date,
+          description,
+          quantity: quantity ?? null,
+          mode,
+          cardId,
+          type,
+          ...details,
+          amount: mongoose.Types.Decimal128.fromString(amount),
+        },
+        { returnDocument: "after" }
+      );
 
-    if (!updatedExpense) {
-      return notFound();
-    }
+      if (!updatedExpense) {
+        if (await Expense.exists({ _id: id, ...ownerFilter(session) })) {
+          throw new HttpError(409, "Expense amount cannot be lower than recorded refunds.");
+        }
+        return notFound();
+      }
 
-    return Response.json({
-      ...updatedExpense.toObject(),
-      amount: parseFloat(updatedExpense.amount.toString()),
-    });
+      return Response.json({
+        ...updatedExpense.toObject(),
+        amount: parseFloat(updatedExpense.amount.toString()),
+      });
+    };
+    return await (cardId ? withCardTransaction(session.user.id, write) : write());
   } catch (error) {
     return handleRouteError(error);
   }
@@ -210,17 +226,19 @@ async function assertCategory(session: Parameters<typeof ownerId>[0], type: stri
 export async function PATCH(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) return unauthorized();
-    const { id, amount, date, source } = refundSchema.parse(await parseJsonBody(req));
-    const cents = Math.round(Number(amount) * 100);
-    if (!Number.isSafeInteger(cents)) throw new HttpError(400, "Refund amount is too large");
+    const { requestId, id, amount, date, source } = refundSchema.parse(await parseJsonBody(req));
+    const cents = expenseCents(amount);
     await connectDB();
     // Conditional write makes concurrent refunds unable to exceed the original purchase.
     const updated = await Expense.findOneAndUpdate({
-      _id: id, ...ownerFilter(session),
-      $expr: { $lte: [{ $add: [{ $sum: "$refunds.cents" }, cents] }, { $round: [{ $multiply: [{ $toDouble: "$amount" }, 100] }, 0] }] },
-    }, { $push: { refunds: { cents, date, source } } }, { new: true, runValidators: true });
-    if (!updated) throw new HttpError(400, "Expense not found or refund exceeds the remaining amount");
+      _id: id, ...ownerFilter(session), "refunds.requestId": { $ne: requestId },
+      $expr: { $lte: [{ $add: [{ $sum: "$refunds.cents" }, cents] }, { $round: [{ $multiply: [{ $toDecimal: "$amount" }, 100] }, 0] }] },
+    }, { $push: { refunds: { requestId, cents, date, source } } }, { returnDocument: "after", runValidators: true });
+    if (!updated && !await Expense.exists({
+      _id: id, ...ownerFilter(session), refunds: { $elemMatch: { requestId, cents, date, source } },
+    })) throw new HttpError(400, "Check the remaining amount or start a new refund.");
     return Response.json({ message: "Refund recorded" });
   } catch (error) { return handleRouteError(error); }
 }

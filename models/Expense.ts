@@ -53,7 +53,7 @@ const ExpenseSchema = new mongoose.Schema(
     cardNetwork: { type: String, enum: ["visa", "mastercard", "rupay", null] },
     merchant: { type: String, maxlength: 120 },
     platform: { type: String, maxlength: 120 },
-    refunds: { type: [{ cents: { type: Number, required: true, min: 1 }, date: { type: Date, required: true }, source: { type: String, required: true, maxlength: 120 } }], default: undefined },
+    refunds: { type: [{ requestId: String, cents: { type: Number, required: true, min: 1 }, date: { type: Date, required: true }, source: { type: String, required: true, maxlength: 120 } }], default: undefined },
     amount: {
       type: mongoose.Schema.Types.Decimal128,
       required: true,
@@ -61,6 +61,8 @@ const ExpenseSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+ExpenseSchema.index({ userId: 1, date: -1, _id: -1 });
 
 export default mongoose.models.Expense ||
   mongoose.model("Expense", ExpenseSchema);

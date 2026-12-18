@@ -21,11 +21,11 @@ export async function persistVerifiedIdentity(profile: GoogleIdentity) {
     $setOnInsert: { googleId: profile.sub, preferredCurrency: "₹", emailVerified: new Date() },
   };
   try {
-    await User.findOneAndUpdate({ googleId: profile.sub }, update, { upsert: true, new: true });
+    await User.findOneAndUpdate({ googleId: profile.sub }, update, { upsert: true, returnDocument: "after" });
   } catch (error) {
     // Concurrent logins may insert the same subject; never retry by email.
     if (!error || typeof error !== "object" || !("code" in error) || error.code !== 11000) throw error;
-    const retry = await User.findOneAndUpdate({ googleId: profile.sub, email }, { $set: update.$set }, { new: true });
+    const retry = await User.findOneAndUpdate({ googleId: profile.sub, email }, { $set: update.$set }, { returnDocument: "after" });
     if (!retry) throw new Error("Identity binding conflict.");
   }
 }

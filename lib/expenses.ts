@@ -57,11 +57,11 @@ export function ownerFilter(session: Session): { userId: { $in: string[] } } {
 type LeanExpense = Record<string, unknown> & { amount: { toString(): string } };
 
 /** A `$facet` sub-pipeline result row: a grouping key plus its rolled-up totals. */
-type FacetBucket = { _id: string | null; amount: number; count?: number };
+type FacetBucket = { _id: string | null; amount: number | import("mongoose").Types.Decimal128; count?: number };
 
 type ExpenseFacets = {
+  net?: FacetBucket["amount"];
   refunds?: FacetBucket[];
-  allTime?: FacetBucket[];
   rangeTotal?: FacetBucket[];
   byType?: FacetBucket[];
   byMode?: FacetBucket[];
@@ -88,13 +88,9 @@ export type ExpensePage = {
   };
 };
 
-/**
- * Money crosses the wire as a JSON number, and `$toDouble` on a Decimal128
- * reintroduces binary floating point. Round at the edge so the client never
- * renders `1234.5600000000002`.
- */
-function money(value: number | undefined): number {
-  return Math.round((value ?? 0) * 100) / 100;
+// Convert only after MongoDB has summed Decimal128 values.
+function money(value: FacetBucket["amount"] | undefined): number {
+  return Math.round(Number(value ?? 0) * 100) / 100;
 }
 
 /**
@@ -155,40 +151,32 @@ export async function loadExpensePage(
     ...(category ? { type: categoryTypes.length === 1 ? category : { $in: categoryTypes } } : {}),
   };
 
-  // `$match` on the owner FIRST so every facet below inherits the ownership
-  // scope; the per-facet `$match` only narrows by date.
+  const filtered = Object.keys(rangeFilter).length > 0;
   const summaryPipeline: PipelineStage[] = [
-    { $match: owner },
+    { $match: { ...owner, ...rangeFilter } },
     {
       $facet: {
         refunds: [
-          { $match: rangeFilter },
-          { $group: { _id: null, amount: { $sum: { $divide: [{ $sum: "$refunds.cents" }, 100] } } } },
-        ],
-        allTime: [
-          { $group: { _id: null, amount: { $sum: { $toDouble: "$amount" } } } },
+          { $group: { _id: null, amount: { $sum: { $divide: [{ $toDecimal: { $sum: "$refunds.cents" } }, 100] } } } },
         ],
         rangeTotal: [
-          { $match: rangeFilter },
           {
             $group: {
               _id: null,
-              amount: { $sum: { $toDouble: "$amount" } },
+              amount: { $sum: { $toDecimal: "$amount" } },
               count: { $sum: 1 },
             },
           },
         ],
         byType: [
-          { $match: rangeFilter },
           {
-            $group: { _id: "$type", amount: { $sum: { $toDouble: "$amount" } } },
+            $group: { _id: "$type", amount: { $sum: { $toDecimal: "$amount" } } },
           },
           { $sort: { amount: -1 } },
         ],
         byMode: [
-          { $match: rangeFilter },
           {
-            $group: { _id: "$mode", amount: { $sum: { $toDouble: "$amount" } } },
+            $group: { _id: "$mode", amount: { $sum: { $toDecimal: "$amount" } } },
           },
           { $sort: { amount: -1 } },
         ],
@@ -197,7 +185,6 @@ export async function loadExpensePage(
         // lets the analytics page draw daily/weekly/monthly/yearly series
         // without ever downloading a single expense row.
         byDay: [
-          { $match: rangeFilter },
           {
             $group: {
               _id: {
@@ -207,22 +194,30 @@ export async function loadExpensePage(
                   timezone: "UTC",
                 },
               },
-              amount: { $sum: { $toDouble: "$amount" } },
+              amount: { $sum: { $toDecimal: "$amount" } },
             },
           },
           { $sort: { _id: 1 } },
         ],
       },
     },
+    { $set: { net: { $subtract: [
+      { $ifNull: [{ $first: "$rangeTotal.amount" }, 0] },
+      { $ifNull: [{ $first: "$refunds.amount" }, 0] },
+    ] } } },
   ];
 
-  const [rows, facetResult] = await Promise.all([
+  const [rows, facetResult, allTime] = await Promise.all([
     Expense.find({ ...owner, ...rangeFilter })
-      .sort({ date: -1 })
+      .sort({ date: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean() as Promise<LeanExpense[]>,
     Expense.aggregate(summaryPipeline) as Promise<ExpenseFacets[]>,
+    filtered ? Expense.aggregate<FacetBucket>([
+      { $match: owner },
+      { $group: { _id: null, amount: { $sum: { $toDecimal: "$amount" } } } },
+    ]) : null,
   ]);
 
   const facets: ExpenseFacets = facetResult[0] ?? {};
@@ -238,10 +233,10 @@ export async function loadExpensePage(
       hasMore: page * limit < total,
     },
     summary: {
-      allTimeTotal: money(facets.allTime?.[0]?.amount),
+      allTimeTotal: money((allTime ?? facets.rangeTotal)?.[0]?.amount),
       rangeTotal: money(facets.rangeTotal?.[0]?.amount),
       refundTotal: money(facets.refunds?.[0]?.amount),
-      netRangeTotal: money((facets.rangeTotal?.[0]?.amount ?? 0) - (facets.refunds?.[0]?.amount ?? 0)),
+      netRangeTotal: money(facets.net),
       byType: (facets.byType ?? []).map((bucket) => ({
         type: bucket._id ?? "unknown",
         amount: money(bucket.amount),

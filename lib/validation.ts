@@ -322,8 +322,27 @@ export const notFound = () =>
 export async function parseJsonBody(req: Request): Promise<unknown> {
   assertMutationRequest(req);
   try {
-    return await req.json();
-  } catch {
+    const limit = 64 * 1024;
+    const oversized = new HttpError(413, "Request body exceeds 64 KiB");
+    if (Number(req.headers.get("content-length")) > limit) throw oversized;
+    const reader = req.body?.getReader();
+    if (!reader) throw new HttpError(400, "Missing JSON body");
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let body = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) {
+        void reader.cancel().catch(() => {});
+        throw oversized;
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(400, "Malformed JSON body");
   }
 }
@@ -349,7 +368,7 @@ export function handleRouteError(error: unknown): Response {
   }
 
   if (error instanceof HttpError) {
-    return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ error: error.message }, { status: error.status, headers: error.status === 429 ? { "Retry-After": "60" } : undefined });
   }
 
   // Round 7 — the 500s ET-H4 used to hide are now observable.
@@ -366,7 +385,7 @@ export function handleRouteError(error: unknown): Response {
   );
 }
 
-export const refundSchema = z.object({ id: objectIdSchema, amount: amountSchema, date: dateSchema, source: z.string().trim().min(1).max(120) });
+export const refundSchema = z.object({ requestId: z.uuid(), id: objectIdSchema, amount: amountSchema, date: dateSchema, source: z.string().trim().min(1).max(120) });
 export const optionSchema = z.object({ kind: z.enum(["category", "upiApp"]), name: z.string().trim().min(1).max(60) });
 
 export const categoryUpdateSchema = z.object({ kind: z.enum(["category", "upiApp"]).default("category"), id: objectIdSchema, name: z.string().trim().min(1).max(60) });

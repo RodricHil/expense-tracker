@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 const UserSchema = new mongoose.Schema(
   {
+    cardRevision: Number,
     name: {
       type: String,
       required: true,

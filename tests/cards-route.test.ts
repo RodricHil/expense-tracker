@@ -1,3 +1,5 @@
+vi.mock("@/lib/api-limit", () => ({ checkApiLimit: vi.fn() }));
+vi.mock("@/lib/card-transaction", () => ({ withCardTransaction: (_id: string, write: () => Promise<Response>) => write() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -110,7 +112,7 @@ describe("POST /api/cards", () => {
 
   it.each(["debit", "credit"])("allows the 26th %s card", async (type) => {
     signIn();
-    cardModel.countDocuments.mockResolvedValueOnce(25).mockResolvedValueOnce(26);
+    cardModel.countDocuments.mockResolvedValueOnce(25);
     cardModel.create.mockResolvedValue({ ...storedCard, type });
 
     const res = await POST(jsonRequest("POST", { ...newCard, type }));
@@ -132,15 +134,7 @@ describe("POST /api/cards", () => {
     expect(cardModel.create).not.toHaveBeenCalled();
   });
 
-  it("rolls back a card that a concurrent create pushed over the limit", async () => {
-    signIn();
-    cardModel.countDocuments.mockResolvedValueOnce(25).mockResolvedValueOnce(27);
 
-    const res = await POST(jsonRequest("POST", newCard));
-
-    expect(res.status).toBe(409);
-    expect(cardModel.deleteOne).toHaveBeenCalledWith({ _id: CARD_ID, userId: OWNER_SUB });
-  });
 
   it("rejects invalid last four digits with 400", async () => {
     signIn();
@@ -183,7 +177,7 @@ describe("PUT /api/cards", () => {
 
     expect(res.status).toBe(200);
     expect(cardModel.countDocuments).not.toHaveBeenCalled();
-    expect(cardModel.findOneAndUpdate).toHaveBeenCalledWith({ _id: CARD_ID, userId: OWNER_SUB }, { type: "credit", name: "Amex", last4: "4582" }, { new: true });
+    expect(cardModel.findOneAndUpdate).toHaveBeenCalledWith({ _id: CARD_ID, userId: OWNER_SUB }, { type: "credit", name: "Amex", last4: "4582" }, { returnDocument: "after" });
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Session } from "next-auth";
 import { connectDB } from "@/lib/mongodb";
 import { ownerId } from "@/lib/expenses";
-import { CARD_LIMIT_PER_TYPE, type CardType, type SavedCard } from "@/lib/payment";
+import { type CardType, type SavedCard } from "@/lib/payment";
 import Card from "@/models/Card";
 
 /**
@@ -55,10 +55,6 @@ export async function countCardsOfType(
     type,
     ...(excludeId ? { _id: { $ne: excludeId } } : {}),
   });
-}
-
-export function isOverCardLimit(count: number): boolean {
-  return count > CARD_LIMIT_PER_TYPE;
 }
 
 /** True when `cardId` names a card owned by this session. */

@@ -1,3 +1,4 @@
+import { checkApiLimit } from "@/lib/api-limit";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/mongodb";
@@ -10,6 +11,7 @@ const insurance = { $in: ["$type", ["health-insurance", "life-insurance"]] };
 export async function GET(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "read");
     if (!session?.user?.id) return unauthorized();
     const query = investmentQuerySchema.parse(Object.fromEntries(new URL(req.url).searchParams));
     const escaped = query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -41,6 +43,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.id) return unauthorized();
     const record = investmentSchema.parse(await parseJsonBody(req));
     await connectDB();
@@ -51,10 +54,11 @@ export async function POST(req: Request) {
 export async function PUT(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.id) return unauthorized();
     const { id, record } = investmentUpdateSchema.parse(await parseJsonBody(req));
     await connectDB();
-    const updated = await Investment.findOneAndUpdate({ _id: id, userId: session.user.id, currency: record.currency }, { $set: record }, { new: true, runValidators: true });
+    const updated = await Investment.findOneAndUpdate({ _id: id, userId: session.user.id, currency: record.currency }, { $set: record }, { returnDocument: "after", runValidators: true });
     if (!updated) return notFound();
     return Response.json({ message: "Investment updated" }, { headers: PRIVATE });
   } catch (error) { return handleRouteError(error); }
@@ -62,6 +66,7 @@ export async function PUT(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.id) return unauthorized();
     const { id } = investmentDeleteSchema.parse(await parseJsonBody(req));
     await connectDB();

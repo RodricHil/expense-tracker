@@ -1,3 +1,5 @@
+import { withCardTransaction } from "@/lib/card-transaction";
+import { checkApiLimit } from "@/lib/api-limit";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/mongodb";
@@ -6,7 +8,6 @@ import Expense from "@/models/Expense";
 import {
   cardOwnerFilter,
   countCardsOfType,
-  isOverCardLimit,
   listCards,
   serializeCard,
 } from "@/lib/cards";
@@ -44,6 +45,7 @@ const limitReached = (type: "debit" | "credit") =>
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "read");
     if (!session?.user?.email || !session.user.id) return unauthorized();
 
     return Response.json({ cards: await listCards(session) });
@@ -55,24 +57,21 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) return unauthorized();
 
     const { type, name, last4, network } = cardCreateSchema.parse(await parseJsonBody(req));
 
     await connectDB();
+    return await withCardTransaction(session.user.id, async () => {
+      if ((await countCardsOfType(session, type)) >= CARD_LIMIT_PER_TYPE) {
+        return limitReached(type);
+      }
 
-    if ((await countCardsOfType(session, type)) >= CARD_LIMIT_PER_TYPE) {
-      return limitReached(type);
-    }
+      const card = await Card.create({ ...cardOwnerFilter(session), type, name, last4, ...(network !== undefined ? { network } : {}) });
 
-    const card = await Card.create({ ...cardOwnerFilter(session), type, name, last4, ...(network !== undefined ? { network } : {}) });
-
-    if (isOverCardLimit(await countCardsOfType(session, type))) {
-      await Card.deleteOne({ _id: card._id, ...cardOwnerFilter(session) });
-      return limitReached(type);
-    }
-
-    return Response.json({ card: serializeCard(card) }, { status: 201 });
+      return Response.json({ card: serializeCard(card) }, { status: 201 });
+    });
   } catch (error) {
     return handleRouteError(error);
   }
@@ -81,34 +80,31 @@ export async function POST(req: Request) {
 export async function PUT(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) return unauthorized();
 
     const { id, type, name, last4, network } = cardUpdateSchema.parse(await parseJsonBody(req));
 
     await connectDB();
+    return await withCardTransaction(session.user.id, async () => {
+      const existing = await Card.findOne({ _id: id, ...cardOwnerFilter(session) }).lean<{ type: "debit" | "credit" }>();
+      if (!existing) return notFound();
 
-    const existing = await Card.findOne({ _id: id, ...cardOwnerFilter(session) }).lean<{ type: "debit" | "credit" }>();
-    if (!existing) return notFound();
+      // Changing a card's type moves it into the other type's quota.
+      const changingType = existing.type !== type;
+      if (changingType && (await countCardsOfType(session, type, id)) >= CARD_LIMIT_PER_TYPE) {
+        return limitReached(type);
+      }
 
-    // Changing a card's type moves it into the other type's quota.
-    const changingType = existing.type !== type;
-    if (changingType && (await countCardsOfType(session, type, id)) >= CARD_LIMIT_PER_TYPE) {
-      return limitReached(type);
-    }
+      const updated = await Card.findOneAndUpdate(
+        { _id: id, ...cardOwnerFilter(session) },
+        { type, name, last4, ...(network !== undefined ? { network } : {}) },
+        { returnDocument: "after" }
+      );
+      if (!updated) return notFound();
 
-    const updated = await Card.findOneAndUpdate(
-      { _id: id, ...cardOwnerFilter(session) },
-      { type, name, last4, ...(network !== undefined ? { network } : {}) },
-      { new: true }
-    );
-    if (!updated) return notFound();
-
-    if (changingType && isOverCardLimit(await countCardsOfType(session, type))) {
-      await Card.updateOne({ _id: id, ...cardOwnerFilter(session) }, { type: existing.type });
-      return limitReached(type);
-    }
-
-    return Response.json({ card: serializeCard(updated) });
+      return Response.json({ card: serializeCard(updated) });
+    });
   } catch (error) {
     return handleRouteError(error);
   }
@@ -117,20 +113,22 @@ export async function PUT(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) return unauthorized();
 
     const { id } = cardDeleteSchema.parse(await parseJsonBody(req));
 
     await connectDB();
+    return await withCardTransaction(session.user.id, async () => {
+      const card = await Card.findOneAndDelete({ _id: id, ...cardOwnerFilter(session) });
+      if (!card) return notFound();
 
-    const card = await Card.findOneAndDelete({ _id: id, ...cardOwnerFilter(session) });
-    if (!card) return notFound();
+      // Past card payments stay card payments; they just stop pointing at a card
+      // that no longer exists. Scoped to the caller's own expenses.
+      await Expense.updateMany({ ...ownerFilter(session), cardId: id }, { $set: { cardId: null } });
 
-    // Past card payments stay card payments; they just stop pointing at a card
-    // that no longer exists. Scoped to the caller's own expenses.
-    await Expense.updateMany({ ...ownerFilter(session), cardId: id }, { $set: { cardId: null } });
-
-    return Response.json({ message: "Deleted successfully" });
+      return Response.json({ message: "Deleted successfully" });
+    });
   } catch (error) {
     return handleRouteError(error);
   }

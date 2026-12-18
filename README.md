@@ -58,7 +58,7 @@ Track **SIPs, mutual funds, FD/RD, PPF, EPF, NPS, stocks, ETFs, bonds, gold, rea
 
 ## Run locally
 
-**Requirements:** Node.js **24+**, npm **12+**, a MongoDB database, and a Google OAuth client. The repository includes an `.nvmrc` for Node setup.
+**Requirements:** Node.js **24+**, npm **12+**, a MongoDB replica set or sharded cluster, and a Google OAuth client. The repository includes an `.nvmrc` for Node setup.
 
 ### 1. Install
 
@@ -73,14 +73,18 @@ npm ci
 Create `.env.local` in the project root:
 
 ```dotenv
-MONGODB_URI=mongodb://127.0.0.1:27017/finex
+MONGODB_URI=mongodb://127.0.0.1:27017/finex?replicaSet=rs0
 NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=replace-with-a-random-secret
 GOOGLE_CLIENT_ID=your-google-oauth-client-id
 GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
 ```
 
-Use your MongoDB Atlas connection string instead of the local URI if applicable. Generate a secret with:
+Card operations use transactions. For local development, initialize a single-node replica set named `rs0` or use a MongoDB Atlas connection string.
+
+Authenticated application APIs share per-account limits of 120 reads, 60 writes and 5 category imports per minute. JSON requests are limited to 64 KiB. Refund requests require a UUID `requestId`. Reuse it when retrying the same refund.
+
+Generate a secret with:
 
 ```bash
 openssl rand -base64 32

@@ -1,3 +1,4 @@
+import { checkApiLimit } from "@/lib/api-limit";
 import { assertMutationRequest } from "@/lib/request-security";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -12,6 +13,7 @@ import { handleRouteError, unauthorized } from "@/lib/validation";
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    await checkApiLimit(session?.user?.id, "import");
     if (!session?.user?.email || !session.user.id) return unauthorized();
     assertMutationRequest(req, false);
     await connectDB();
@@ -28,7 +30,7 @@ export async function POST(req: Request) {
       await ExpenseOption.findOneAndUpdate(
         { userId, kind: "category", name: type },
         { $set: { legacyType: type }, $setOnInsert: { name: type } },
-        { upsert: true, new: true, runValidators: true }
+        { upsert: true, returnDocument: "after", runValidators: true }
       );
     }
     return Response.json({ imported: true });
