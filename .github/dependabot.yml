@@ -31,6 +31,12 @@ updates:
       - dependencies
       - security
     groups:
+      # The coverage provider requires the matching Vitest version.
+      vitest-suite:
+        applies-to: version-updates
+        patterns:
+          - "vitest"
+          - "@vitest/coverage-v8"
       # One PR for the routine patch/minor churn — a stream of ten single-package
       # PRs a week is how dependency updates end up ignored. Majors stay separate
       # so each gets its own build-verified review (see Round 8, §H).
