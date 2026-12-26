@@ -99,6 +99,7 @@ least-privilege `permissions`.
 
 ## Repository settings a maintainer still has to enable
 
+
 The items below are **repository settings, not files**. They cannot be committed
 and must be turned on by someone with admin rights:
 
