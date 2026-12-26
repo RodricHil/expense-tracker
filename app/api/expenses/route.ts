@@ -228,13 +228,42 @@ export async function PATCH(req: Request) {
     const session = await getServerSession(authOptions);
     await checkApiLimit(session?.user?.id, "write");
     if (!session?.user?.email || !session.user.id) return unauthorized();
-    const { requestId, id, amount, date, source } = refundSchema.parse(await parseJsonBody(req));
-    const cents = expenseCents(amount);
+    const input = refundSchema.parse(await parseJsonBody(req));
     await connectDB();
-    // Conditional write makes concurrent refunds unable to exceed the original purchase.
+    const target = { _id: input.id, ...ownerFilter(session) };
+    const withinPurchase = (delta: number) => ({
+      $lte: [
+        { $add: [{ $sum: "$refunds.cents" }, delta] },
+        { $round: [{ $multiply: [{ $toDecimal: "$amount" }, 100] }, 0] },
+      ],
+    });
+    if ("action" in input) {
+      // Match the original entry atomically so stale forms cannot overwrite another edit.
+      const { requestId: originalId } = input.previous;
+      const filter = { ...target, refunds: { $elemMatch: {
+        ...input.previous, requestId: originalId ?? { $exists: false },
+      } } };
+      const options = { returnDocument: "after" as const, runValidators: true };
+      const updated = input.action === "remove"
+        ? await Expense.findOneAndUpdate(filter, {
+            $pull: { refunds: { _id: input.previous._id } },
+            // Retain only the deduplication key so delayed retries cannot restore a removed refund.
+            ...(originalId && { $addToSet: { removedRefundIds: originalId } }),
+          }, options)
+        : await Expense.findOneAndUpdate({
+            ...filter, $expr: withinPurchase(expenseCents(input.amount) - input.previous.cents),
+          }, { $set: {
+            "refunds.$.cents": expenseCents(input.amount),
+            "refunds.$.date": input.date,
+            "refunds.$.source": input.source,
+          } }, options);
+      if (!updated) throw new HttpError(409, "Refund changed or amount exceeds the purchase. Refresh and try again.");
+      return Response.json({ message: "Refund updated" });
+    }
+    const { requestId, id, amount, date, source } = input;
+    const cents = expenseCents(amount);
     const updated = await Expense.findOneAndUpdate({
-      _id: id, ...ownerFilter(session), "refunds.requestId": { $ne: requestId },
-      $expr: { $lte: [{ $add: [{ $sum: "$refunds.cents" }, cents] }, { $round: [{ $multiply: [{ $toDecimal: "$amount" }, 100] }, 0] }] },
+      ...target, removedRefundIds: { $ne: requestId }, "refunds.requestId": { $ne: requestId }, $expr: withinPurchase(cents),
     }, { $push: { refunds: { requestId, cents, date, source } } }, { returnDocument: "after", runValidators: true });
     if (!updated && !await Expense.exists({
       _id: id, ...ownerFilter(session), refunds: { $elemMatch: { requestId, cents, date, source } },

@@ -32,14 +32,15 @@
 ### Track everyday spending
 
 - Add, edit, and delete expenses with merchant, platform, and payment details.
-- Filter by **date range, payment method/card, and category**. Summary cards and transactions follow the same selection.
+- Filter by **date range, payment method/card, and category**. Search categories in the Expenses and Analytics filters and when adding or editing a purchase.
 - Record cash, online card, UPI, and direct card payments, including Visa, Mastercard, RuPay, and supported funding sources.
 - Manage personal categories and UPI apps. Archived categories retain their labels on historical purchases.
-- Record full or partial refunds with dates and sources, while preserving the original purchase amount.
+- Record full or partial refunds. Select **Refunded** or **Partially refunded** to edit or remove individual refunds without changing the purchase amount.
 
 ### Understand your money
 
 - Explore daily, weekly, monthly, and yearly spending charts.
+- Compare cumulative **Net** or **Gross** spending by week, month, or year. The selected end date anchors the comparison. For an incomplete period, the totals compare equivalent dates while the dashed line shows the full previous period.
 - Compare categories and payment methods with labelled proportion bars.
 - View refunds, net spending, and daily averages across every calendar day in a selected range.
 - Use light, dark, or system appearance across responsive desktop and mobile layouts.
@@ -49,12 +50,13 @@
 Track **SIPs, mutual funds, FD/RD, PPF, EPF, NPS, stocks, ETFs, bonds, gold, real estate, health insurance, life insurance/LIC, and other investments**.
 
 - Add a nickname, amounts, status, start date, and optional maturity/renewal date.
-- Search by nickname and filter by type, status, and currency, with paginated results.
+- Search by investment or policy name and filter by type, status, and currency, with paginated results.
 - See total invested, current value, gain/loss, and insurance premiums separately.
 - Leave unknown valuations blank; they are excluded from gain/loss calculations.
-- Record recurring contribution or premium details without connecting financial accounts.
+- Set the next unpaid due date and regular premium for active insurance. Policy cards show reminders starting seven days before payment is due.
+- Select **Mark as paid**, review the amount and payment date, then confirm. Finex updates total premiums paid, adds a history entry, and advances the due date from the scheduled date. Only confirm payments missing from your total.
 
-> Investments are tracked manually and separately from Expenses. Contributions do not automatically create payments or increase totals. No live prices, trading, or return forecasts are provided.
+> Investments are tracked manually and separately from Expenses. Schedules alone never create payments. Finex cannot debit your account or renew a policy with an insurer. No live prices, trading, or return forecasts are provided.
 
 ## Run locally
 
@@ -82,7 +84,7 @@ GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
 
 Card operations use transactions. For local development, initialize a single-node replica set named `rs0` or use a MongoDB Atlas connection string.
 
-Authenticated application APIs share per-account limits of 120 reads, 60 writes and 5 category imports per minute. JSON requests are limited to 64 KiB. Refund requests require a UUID `requestId`. Reuse it when retrying the same refund.
+Authenticated application APIs share per-account limits of 120 reads, 60 writes and 5 category imports per minute. JSON requests are limited to 64 KiB. New refund requests require a UUID `requestId`. Reuse it when retrying the same refund.
 
 Generate a secret with:
 
@@ -145,7 +147,7 @@ Choose **Scan receipt** in the Add expense dialog. English OCR suggests merchant
 <details>
 <summary><strong>Refunds, currencies, and historical records</strong></summary>
 
-**Refunds:** Refunds belong to their original purchase. Date filters attribute refund/net figures to the purchase date, even if the refund arrived later. Charts show original purchase amounts. Atomic database conditions prevent cumulative refunds exceeding a purchase, and edits cannot reduce the purchase below its recorded refunds.
+**Refunds:** Refunds belong to their original purchase. Date filters attribute refund/net figures to the purchase date, even if the refund arrived later. The comparison chart defaults to net spending after refunds. Select **Gross** to see original purchase amounts, as shown in the bar chart. Atomic database conditions prevent cumulative refunds exceeding a purchase, and edits cannot reduce the purchase below its recorded refunds.
 
 **Currencies:** Expense currency selection is a display preference and does not convert amounts. Investment records retain their original currency; changing the header currency filters those records instead of relabelling them. Editing cannot change an investment's currency.
 
@@ -168,7 +170,7 @@ Choose **Scan receipt** in the Add expense dialog. English OCR suggests merchant
 | `npm run build` | Build for production |
 | `npm start` | Serve the production build |
 
-Tests cover ownership boundaries, authentication, mutation origins, input validation, refunds, category matching, investment privacy, money precision, date ranges, and chart grouping. They mock database/authentication boundaries; signed-in browser flows and deployment configuration need separate verification.
+Tests cover ownership boundaries, authentication, mutation origins, input validation, refunds, category matching, investment privacy, money precision, date ranges, and chart grouping. The default suite uses mocks. Set `TEST_REPLICA_PORT` to the port of a disposable local MongoDB replica set named `rs0` to include refund and premium concurrency tests. Verify signed-in browser flows and deployment configuration separately.
 
 ### Project layout
 

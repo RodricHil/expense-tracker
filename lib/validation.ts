@@ -385,7 +385,20 @@ export function handleRouteError(error: unknown): Response {
   );
 }
 
-export const refundSchema = z.object({ requestId: z.uuid(), id: objectIdSchema, amount: amountSchema, date: dateSchema, source: z.string().trim().min(1).max(120) });
+const refundFields = {
+  amount: amountSchema, date: dateSchema, source: z.string().trim().min(1).max(120),
+};
+const refundTarget = {
+  id: objectIdSchema,
+  previous: z.strictObject({
+    _id: objectIdSchema, requestId: z.uuid().optional(), cents: z.int().positive(), date: dateSchema, source: refundFields.source,
+  }),
+};
+export const refundSchema = z.union([
+  z.strictObject({ requestId: z.uuid(), id: objectIdSchema, ...refundFields }),
+  z.strictObject({ action: z.literal("edit"), ...refundTarget, ...refundFields }),
+  z.strictObject({ action: z.literal("remove"), ...refundTarget }),
+]);
 export const optionSchema = z.object({ kind: z.enum(["category", "upiApp"]), name: z.string().trim().min(1).max(60) });
 
 export const categoryUpdateSchema = z.object({ kind: z.enum(["category", "upiApp"]).default("category"), id: objectIdSchema, name: z.string().trim().min(1).max(60) });

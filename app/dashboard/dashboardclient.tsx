@@ -305,7 +305,7 @@ export default function ExpensesPage({ initialRange, initialData }: Props) {
   const refundAction = (expense: Expense) => {
     const refunded = refundTotal(expense);
     const label = refunded > 0 ? (refunded >= expense.amount ? "Refunded" : "Partially refunded") : "Refund";
-    return <button type="button" className={`btn btn-sm btn-ghost refund-action${refunded > 0 ? " has-refund" : ""}`} onClick={() => setRefundingExpense(expense)} aria-label={`${refunded > 0 ? "View refunds" : "Track refund"} for ${expense.description}`}><span className={refunded > 0 ? "badge refund-status" : undefined}>{label}</span></button>;
+    return <button type="button" className={`btn btn-sm btn-ghost refund-action${refunded > 0 ? " has-refund" : ""}`} onClick={() => setRefundingExpense(expense)} aria-label={`${refunded > 0 ? "Manage refunds" : "Track refund"} for ${expense.description}`}><span className={refunded > 0 ? "badge refund-status" : undefined}>{label}</span></button>;
   };
   const actions = (expense: Expense) => <div className="flex justify-end gap-1">
     <button type="button" className="btn btn-icon btn-sm btn-ghost" aria-label={`Edit ${expense.description}`} title="Edit" onClick={() => setEditingExpense(expense)}><FontAwesomeIcon icon={faPen} /></button>
@@ -323,7 +323,7 @@ export default function ExpensesPage({ initialRange, initialData }: Props) {
       <div className="stack">
         <DateRangeFilter onDirtyChange={setDateFilterDirty} compact rangeLabel={formatDateRange(dateRange.startDate, dateRange.endDate)} key={filterResetKey} onRangeChange={handleDateRangeChange}>
           <PaymentFilter compact value={paymentFilter} onChange={handlePaymentFilterChange} />
-          <div className="filter-field"><span className="filter-label">Category</span><CustomSelect label="Category" value={categoryFilter} options={categoryChoices} onChange={(value) => { if (value === categoryFilter) return; setLoading(true); setError(""); setCategoryFilter(value); setCurrentPage(1); }} /></div>
+          <div className="filter-field"><span className="filter-label">Category</span><CustomSelect searchPlaceholder="Search categories" label="Category" value={categoryFilter} options={categoryChoices} onChange={(value) => { if (value === categoryFilter) return; setLoading(true); setError(""); setCategoryFilter(value); setCurrentPage(1); }} /></div>
           <button type="button" className="btn filter-reset" disabled={!categoryFilter && !paymentFilter.mode && !dateFilterDirty} onClick={resetFilters}><FontAwesomeIcon icon={faRotateRight} aria-hidden="true" />Reset filters</button>
         </DateRangeFilter>
         {/* Announced, not shown: a visible "Updating…" line pushed the page down on every change. */}

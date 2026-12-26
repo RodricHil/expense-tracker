@@ -739,6 +739,8 @@ h3 { font-size: var(--fs-card); line-height: 1.45; font-weight: 600; letter-spac
 
 /* Soft dropdown states; keyboard users retain a visible accent focus ring. */
 .select-trigger.input:focus { border-color: var(--border); outline: none; }
+.select-options.searchable > .input:focus { outline: 1px solid transparent; }
+.select-options.searchable > .input:focus,
 .select-trigger.input[aria-expanded="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
 .select-trigger.input:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .select-trigger { transition: border-color 150ms, box-shadow 150ms, background 150ms; }
@@ -776,3 +778,26 @@ h3 { font-size: var(--fs-card); line-height: 1.45; font-weight: 600; letter-spac
 
 .navbar-currency { width: 108px; flex-shrink: 0; }
 .navbar-currency .select-trigger { padding-inline: 12px; gap: 8px; }
+
+.comparison-tools, .comparison-totals { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.comparison-tools { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.comparison-totals { margin: 20px 0 6px; }
+.comparison-totals > div { min-width: 0; overflow-wrap: anywhere; }
+.comparison-totals > div:last-child { text-align: right; }
+.comparison-totals p::before { content: ""; display: inline-block; width: 22px; border-top: 3px solid var(--chart-1); margin-right: 8px; vertical-align: middle; }
+.comparison-totals div:last-child p::before { border-top: 2px dashed var(--muted); }
+.comparison-totals strong { display: block; font-size: clamp(18px, 2vw, 28px); font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
+@media (max-width: 640px) {
+  .comparison .panel-heading .segmented { width: 100%; }
+  .comparison .segment { flex: 1; justify-content: center; padding-inline: 7px; font-size: 13px; }
+  .comparison .chart { height: 235px; }
+  .comparison-totals > div:last-child { text-align: left; }
+  .comparison .chart-tooltip { white-space: normal; max-width: 210px; }
+}
+
+.select-options.searchable:popover-open { display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+.select-options.searchable > .input { flex: none; width: 100%; min-width: 0; }
+.select-options.searchable > [role="listbox"] { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+@media (max-width: 640px) {
+  .select-options.searchable > .input { font-size: 16px; }
+}

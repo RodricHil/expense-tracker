@@ -5,7 +5,7 @@ export type ExpenseDetails = {
   cardNetwork?: string | null;
   merchant?: string;
   platform?: string;
-  refunds?: { cents: number; date: string; source: string }[];
+  refunds?: { _id: string; requestId?: string; cents: number; date: string; source: string }[];
 };
 export const needsCard = (form: { mode: string } & ExpenseDetails) => form.mode === "card" || (form.mode === "online" && (form.onlineMethod === "card" || (form.onlineMethod === "upi" && form.upiSource === "rupay-credit")));
 export function detailsPayload(form: ExpenseDetails & { mode: string }) {

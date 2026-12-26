@@ -112,19 +112,10 @@ function toPlainRows(rows: LeanExpense[]): Record<string, unknown>[] {
   return JSON.parse(JSON.stringify(formatted)) as Record<string, unknown>[];
 }
 
-/**
- * One page of a user's expenses plus MongoDB-computed totals for the whole
- * selected range.
- *
- * Response size is bounded by `query.limit` (capped in `lib/validation.ts`) and
- * by the length of the date range — never by how many expenses the account has
- * accumulated. That is the whole point of §G.4.
- */
-export async function loadExpensePage(
-  session: Session,
-  query: Omit<ExpenseQuery, "mode" | "cardId"> & Partial<Pick<ExpenseQuery, "mode" | "cardId">>
-): Promise<ExpensePage> {
-  const { page, limit, from, to, mode = null, cardId = null, category } = query;
+type RangeQuery = Omit<ExpenseQuery, "mode" | "cardId"> & Partial<Pick<ExpenseQuery, "mode" | "cardId">>;
+
+async function expenseFilters(session: Session, query: RangeQuery) {
+  const { from, to, mode = null, cardId = null, category } = query;
 
   await connectDB();
 
@@ -151,6 +142,37 @@ export async function loadExpensePage(
     ...(category ? { type: categoryTypes.length === 1 ? category : { $in: categoryTypes } } : {}),
   };
 
+  return { owner, rangeFilter };
+}
+
+export async function loadComparison(session: Session, query: ExpenseQuery) {
+  const { owner, rangeFilter } = await expenseFilters(session, query);
+  // Refunds adjust their purchase day, as in the dashboard net spending total.
+  return Expense.aggregate<{ date: string; gross: number; refunds: number }>([
+    { $match: { ...owner, ...rangeFilter } },
+    { $group: {
+      _id: { $dateToString: { format: "%Y-%m-%d", date: "$date", timezone: "UTC" } },
+      gross: { $sum: { $multiply: [{ $toDecimal: "$amount" }, 100] } },
+      refunds: { $sum: { $sum: "$refunds.cents" } },
+    } },
+    { $project: { _id: 0, date: "$_id", gross: { $toDouble: { $round: ["$gross", 0] } }, refunds: 1 } },
+  ]);
+}
+
+/**
+ * One page of a user's expenses plus MongoDB-computed totals for the whole
+ * selected range.
+ *
+ * Response size is bounded by `query.limit` (capped in `lib/validation.ts`) and
+ * by the length of the date range — never by how many expenses the account has
+ * accumulated. That is the whole point of §G.4.
+ */
+export async function loadExpensePage(
+  session: Session,
+  query: RangeQuery
+): Promise<ExpensePage> {
+  const { page, limit } = query;
+  const { owner, rangeFilter } = await expenseFilters(session, query);
   const filtered = Object.keys(rangeFilter).length > 0;
   const summaryPipeline: PipelineStage[] = [
     { $match: { ...owner, ...rangeFilter } },

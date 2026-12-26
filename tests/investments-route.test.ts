@@ -8,7 +8,7 @@ vi.mock("next-auth", () => ({ getServerSession: session }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
 vi.mock("@/lib/mongodb", () => ({ connectDB: vi.fn() }));
 vi.mock("@/models/Investment", () => ({ default: model }));
-import { GET, POST, PUT, DELETE } from "../app/api/investments/route";
+import { GET, POST, PUT, DELETE, PATCH } from "../app/api/investments/route";
 const id = "507f1f77bcf86cd799439011";
 const record = { name: "Index fund", type: "sip", status: "active", currency: "₹", investedCents: 100000, currentValueCents: null, contributionCents: 10000, frequency: "monthly", startDate: "2026-01-01", maturityDate: null };
 const request = (method = "GET", body?: unknown, origin = "https://example.test") => new Request("https://example.test/api/investments?currency=%E2%82%B9", { method, headers: { Origin: origin, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -24,6 +24,7 @@ describe("private investment API", () => {
     session.mockResolvedValue(null);
     expect((await GET(request())).status).toBe(401);
     expect((await POST(request("POST", record))).status).toBe(401);
+    expect((await PATCH(request("PATCH", {}))).status).toBe(401);
     expect((await PUT(request("PUT", { id, record }))).status).toBe(401);
     expect((await DELETE(request("DELETE", { id }))).status).toBe(401);
     expect(model.aggregate).not.toHaveBeenCalled(); expect(model.create).not.toHaveBeenCalled();
@@ -62,14 +63,14 @@ describe("private investment API", () => {
   });
   it("scopes updates and deletes inside their database conditions", async () => {
     expect((await PUT(request("PUT", { id, record }))).status).toBe(200);
-    expect(model.findOneAndUpdate).toHaveBeenCalledWith({ _id: id, userId: "owner", currency: "₹" }, { $set: record }, { returnDocument: "after", runValidators: true });
+    expect(model.findOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: id, userId: "owner", currency: "₹", __v: 0 }), { $set: record, $inc: { __v: 1 } }, { returnDocument: "after", runValidators: true });
     expect((await DELETE(request("DELETE", { id }))).status).toBe(200);
-    expect(model.findOneAndDelete).toHaveBeenCalledWith({ _id: id, userId: "owner" });
+    expect(model.findOneAndDelete).toHaveBeenCalledWith({ _id: id, userId: "owner", __v: 0 });
   });
   it("cannot relabel an existing rupee holding as dollars", async () => {
     model.findOneAndUpdate.mockImplementation(async (filter) => filter.currency === "₹" ? { _id: id } : null);
     expect((await PUT(request("PUT", { id, record: { ...record, currency: "$" } }))).status).toBe(404);
-    expect(model.findOneAndUpdate.mock.calls[0][0]).toEqual({ _id: id, userId: "owner", currency: "$" });
+    expect(model.findOneAndUpdate.mock.calls[0][0]).toMatchObject({ _id: id, userId: "owner", currency: "$", __v: 0 });
   });
   it("does not disclose whether another user's record exists", async () => {
     model.findOneAndUpdate.mockResolvedValue(null); model.findOneAndDelete.mockResolvedValue(null);
@@ -81,4 +82,12 @@ describe("private investment API", () => {
     expect((await GET(new Request("https://example.test/api/investments?currency=%E2%82%B9&type=invalid"))).status).toBe(400);
     expect(model.findOneAndDelete).not.toHaveBeenCalled(); expect(model.aggregate).not.toHaveBeenCalled();
   });
+});
+
+it("rejects cross-origin and malformed payment confirmations before database access", async () => {
+  const payment = { id, currency: "₹", amountCents: 1000, due: "2026-12-04", paidOn: "2026-12-05" };
+  expect((await PATCH(request("PATCH", payment, "https://attacker.test"))).status).toBe(403);
+  for (const invalid of [{ amountCents: 0 }, { amountCents: 1.1 }, { due: "2026-02-29" }, { userId: "other" }, { version: -1 }]) {
+    expect((await PATCH(request("PATCH", { ...payment, ...invalid }))).status).toBe(400);
+  }
 });

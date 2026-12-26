@@ -11,6 +11,7 @@ import { useCurrency } from "@/app/components/CurrencyProvider";
 import { useNotification } from "@/app/components/elements/NotificationProvider";
 import { formatAmount } from "@/lib/format";
 import { INVESTMENT_TYPES, INVESTMENT_LABELS, INVESTMENT_STATUSES, isInsurance, type InvestmentRecord, type InvestmentPage } from "@/lib/investments";
+import PremiumControls from "./PremiumControls";
 import InvestmentForm from "./InvestmentForm";
 const date = (value: string) => new Date(`${value}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export default function InvestmentsClient() {
@@ -48,10 +49,10 @@ export default function InvestmentsClient() {
     if (!deleting || busy) return;
     setBusy(true); setDeleteError("");
     try {
-      const response = await fetch("/api/investments", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: deleting.id }) });
+      const response = await fetch("/api/investments", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: deleting.id, version: deleting.version }) });
       if (!response.ok) throw new Error("Delete failed");
       setDeleting(null); showNotification("Record deleted", "success"); refresh();
-    } catch { setDeleteError("Couldn’t delete this record. Try again."); }
+    } catch { setDeleteError("Couldn’t delete this record. Refresh and check for changes."); }
     finally { setBusy(false); }
   }
   const money = (cents: number) => `${currency} ${formatAmount(cents / 100)}`;
@@ -63,7 +64,7 @@ export default function InvestmentsClient() {
     <div className="page-heading"><div><h1>Investments</h1><p>A simple view of your investments and insurance.</p></div><button className="btn btn-primary" onClick={() => setEditor("new")}><FontAwesomeIcon icon={faPlus} aria-hidden="true" />Add record</button></div>
     <div className="stack">
       <section className="panel compact-filters investment-filters" aria-label="Investment filters">
-        <label className="filter-field"><span className="filter-label">Search</span><input className="input" type="search" maxLength={80} value={filters.q} onChange={(event) => updateFilter("q", event.target.value)} placeholder="Search by nickname" /></label>
+        <label className="filter-field"><span className="filter-label">Search</span><input className="input" type="search" maxLength={80} value={filters.q} onChange={(event) => updateFilter("q", event.target.value)} placeholder="Search by investment or policy name" /></label>
         <div className="filter-field"><span className="filter-label">Type</span><CustomSelect label="Filter investment type" value={filters.type} onChange={(value) => updateFilter("type", value)} options={[{ value: "", label: "All types" }, ...INVESTMENT_TYPES.map((type) => ({ value: type, label: INVESTMENT_LABELS[type] }))]} /></div>
         <div className="filter-field"><span className="filter-label">Status</span><CustomSelect label="Filter investment status" value={filters.status} onChange={(value) => updateFilter("status", value)} options={[{ value: "", label: "All statuses" }, ...INVESTMENT_STATUSES.map((status) => ({ value: status, label: status.charAt(0).toUpperCase() + status.slice(1) }))]} /></div>
         <button className="btn filter-reset" disabled={!hasFilters} onClick={() => { setLoading(true); setFilters({ q: "", type: "", status: "", page: 1 }); }}><FontAwesomeIcon icon={faRotateRight} aria-hidden="true" />Reset filters</button>
@@ -85,7 +86,8 @@ export default function InvestmentsClient() {
               return <li key={record.id} className="investment-record">
                 <div className="investment-record-heading"><span className="investment-record-icon"><FontAwesomeIcon icon={insurance ? faShieldHalved : faChartLine} aria-hidden="true" /></span><div className="min-w-0"><h3>{record.name}</h3><p className="text-sm muted">{INVESTMENT_LABELS[record.type]}</p></div><span className="badge investment-status" data-status={record.status}>{record.status}</span></div>
                 <dl className="investment-record-values"><div><dt>{insurance ? "Premiums paid" : "Invested"}</dt><dd>{money(record.investedCents)}</dd></div><div><dt>{insurance ? "Regular premium" : "Current value"}</dt><dd>{insurance ? record.contributionCents !== null ? money(record.contributionCents) : "—" : record.currentValueCents !== null ? money(record.currentValueCents) : "Not added"}</dd></div>{!insurance && <div><dt>Gain / loss</dt><dd className={difference !== null && difference < 0 ? "investment-loss" : ""}>{difference === null ? "—" : `${difference > 0 ? "+" : difference < 0 ? "−" : ""}${money(Math.abs(difference))}`}</dd></div>}</dl>
-                <div className="investment-record-footer"><div className="text-xs muted"><p>Started {date(record.startDate)}{record.maturityDate && ` · ${insurance ? "Renewal / end" : "Target / maturity"} ${date(record.maturityDate)}`}</p>{record.contributionCents !== null && <p>{money(record.contributionCents)} {record.frequency}{record.status === "paused" ? " · paused" : ""}</p>}</div><div className="investment-actions"><button className="btn btn-sm btn-ghost" aria-label={`Edit ${record.name}`} onClick={() => setEditor(record)}><FontAwesomeIcon icon={faPen} aria-hidden="true" />Edit</button><button className="btn btn-icon btn-sm btn-ghost btn-danger" aria-label={`Delete ${record.name}`} onClick={() => { setDeleteError(""); setDeleting(record); }}><FontAwesomeIcon icon={faTrash} aria-hidden="true" /></button></div></div>
+                {insurance && <PremiumControls key={record.version} record={record} onSaved={refresh} />}
+                <div className="investment-record-footer"><div className="text-xs muted"><p>Started {date(record.startDate)}{record.maturityDate && !(insurance && record.status === "active" && record.frequency !== "none") && ` · ${insurance ? "Renewal / end" : "Target / maturity"} ${date(record.maturityDate)}`}</p>{record.contributionCents !== null && <p>{money(record.contributionCents)} {record.frequency}{record.status === "paused" ? " · paused" : ""}</p>}</div><div className="investment-actions"><button className="btn btn-sm btn-ghost" aria-label={`Edit ${record.name}`} onClick={() => setEditor(record)}><FontAwesomeIcon icon={faPen} aria-hidden="true" />Edit</button><button className="btn btn-icon btn-sm btn-ghost btn-danger" aria-label={`Delete ${record.name}`} onClick={() => { setDeleteError(""); setDeleting(record); }}><FontAwesomeIcon icon={faTrash} aria-hidden="true" /></button></div></div>
               </li>;
             })}</ul>
             <Pagination label="Investment record pages" currentPage={data.page} totalPages={data.pages} itemsPerPage={20} totalItems={data.total} onPageChange={(page) => { setLoading(true); setFilters((previous) => ({ ...previous, page })); }} />
@@ -94,6 +96,6 @@ export default function InvestmentsClient() {
       </div>}
     </div>
     {editor && <InvestmentForm record={editor === "new" ? undefined : editor} currency={currency} onClose={() => setEditor(null)} onSaved={refresh} />}
-    {deleting && <ConfirmationModal title={`Delete ${deleting.name}?`} message={`${deleteError ? `${deleteError} ` : ""}This removes the tracking record only. It does not withdraw, sell or cancel anything.`} confirmText="Delete record" isDangerous isLoading={busy} onConfirm={remove} onCancel={() => { if (!busy) setDeleting(null); }} />}
+    {deleting && <ConfirmationModal title={`Delete ${deleting.name}?`} message={`${deleteError ? `${deleteError} ` : ""}This removes the tracking record and its payment history. It does not withdraw, sell or cancel anything.`} confirmText="Delete record" isDangerous isLoading={busy} onConfirm={remove} onCancel={() => { if (!busy) setDeleting(null); }} />}
   </main></>;
 }

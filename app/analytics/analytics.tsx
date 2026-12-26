@@ -4,6 +4,7 @@ import { useAddExpense } from "@/app/components/AddExpenseProvider";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import SpendingComparison from "./SpendingComparison";
 import Navbar from "@/app/components/Navbar";
 import DateRangeFilter from "@/app/components/DateRangeFilter";
 import { CategoryLabel } from "@/app/components/ExpenseMetadata";
@@ -121,7 +122,7 @@ export default function AnalyticsClientPage({ initialRange, initialSummary }: Pr
       <div className="stack">
         <DateRangeFilter onDirtyChange={setDateFilterDirty} compact key={filterResetKey} rangeLabel={formatDateRange(dateRange.startDate, dateRange.endDate)} onRangeChange={changeRange}>
           <PaymentFilter compact value={paymentFilter} onChange={changePaymentFilter} />
-          <div className="filter-field"><span className="filter-label">Category</span><CustomSelect label="Category" value={categoryFilter} options={categoryChoices} onChange={(value) => { if (value === categoryFilter) return; setLoading(true); setError(""); setCategoryFilter(value); }} /></div>
+          <div className="filter-field"><span className="filter-label">Category</span><CustomSelect searchPlaceholder="Search categories" label="Category" value={categoryFilter} options={categoryChoices} onChange={(value) => { if (value === categoryFilter) return; setLoading(true); setError(""); setCategoryFilter(value); }} /></div>
           <button type="button" className="btn filter-reset" disabled={!categoryFilter && !paymentFilter.mode && !dateFilterDirty} onClick={resetFilters}><FontAwesomeIcon icon={faRotateRight} aria-hidden="true" />Reset filters</button>
         </DateRangeFilter>
         <p role="status" className="sr-only">{loading ? "Updating analytics…" : ""}</p>
@@ -134,7 +135,9 @@ export default function AnalyticsClientPage({ initialRange, initialSummary }: Pr
             <div className="stat"><span className="stat-icon"><FontAwesomeIcon icon={faCalendarCheck} aria-hidden="true" /></span><p className="stat-label">Days with expenses</p><p className="stat-value">{summary.byDay.length}<span className="unit">/ {days}</span></p></div>
             <div className="stat"><span className="stat-icon"><FontAwesomeIcon icon={faLayerGroup} aria-hidden="true" /></span><p className="stat-label">Top category</p><p className="stat-value capitalize" style={{ fontSize: "var(--fs-section)" }}>{topCategory ? <CategoryLabel value={topCategory.type} /> : "—"}</p>{topCategory && <p className="stat-hint">{currency} {formatAmount(topCategory.amount)}</p>}</div>
           </div>
-          <p className="text-sm muted">Charts show original purchase amounts.{chartTimeframe !== timeframe && " Wide ranges are grouped weekly to keep the chart readable."}</p>
+          {isMounted && <SpendingComparison key={dateRange.endDate.toISOString() + filterResetKey}
+            end={dateRange.endDate} payment={paymentFilter} category={categoryFilter} revision={expenseRevision} currency={currency} />}
+          <p className="text-sm muted">Charts below show original purchase amounts.{chartTimeframe !== timeframe && " Wide ranges are grouped weekly to keep the chart readable."}</p>
           <section className="panel trend-panel" aria-labelledby="chart-heading">
             <div className="panel-heading"><h2 id="chart-heading"><FontAwesomeIcon icon={faChartColumn} className="heading-icon" aria-hidden="true" />Spending over time</h2><div className="segmented" role="group" aria-label="Chart grouping">{timeframeOptions.map((option) => <button key={option} type="button" className="segment" aria-pressed={timeframe === option} onClick={() => setTimeframe(option)}>{option}</button>)}</div></div>
             <div className="flex justify-between gap-4 flex-wrap text-xs muted"><span className="chart-legend"><span className="legend-swatch" style={{ background: "var(--chart-1)" }} aria-hidden="true" />Expenses ({currency})</span>{peak && total > 0 && <span>Highest: <span className="text-secondary font-medium">{peak.label} · {currency} {formatAmount(peak.amount)}</span></span>}</div>

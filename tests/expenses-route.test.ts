@@ -122,6 +122,32 @@ beforeEach(() => {
   expenseModel.aggregate.mockResolvedValue(emptyFacets());
 });
 
+const { GET: compare } = await import("@/app/api/expenses/comparison/route");
+describe("Spending comparison access", () => {
+  const request = (query: string) => new Request("https://example.test/api/expenses/comparison?" + query);
+  it("requires authentication and a bounded date interval", async () => {
+    getServerSession.mockResolvedValue(null);
+    expect((await compare(request(""))).status).toBe(401);
+    signIn();
+    for (const query of ["", "from=2025-01-01", "from=2024-01-01&to=2026-01-01", "from=bad&to=2025-01-01"]) {
+      expect((await compare(request(query))).status).toBe(400);
+    }
+    expect(expenseModel.aggregate).not.toHaveBeenCalled();
+  });
+  it("applies ownership, category and payment and returns private aggregates", async () => {
+    signIn();
+    expenseModel.aggregate.mockResolvedValue([]);
+    const res = await compare(request("from=2025-01-01&to=2026-12-31&mode=cash&category=food&userId=other"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(expenseModel.aggregate.mock.calls[0][0][0].$match).toEqual({
+      ...ownerFilter(), mode: "cash", type: "food",
+      date: { $gte: new Date("2025-01-01"), $lte: new Date("2026-12-31") },
+    });
+    expect(expenseModel.find).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /api/expenses — ownership", () => {
   it("returns 401 without a session and never touches the database", async () => {
     getServerSession.mockResolvedValue(null);
@@ -604,6 +630,33 @@ describe("refunds and personal categories — ownership and amount protection", 
     expect((await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", id: VICTIM_EXPENSE_ID, amount: "10", date: "2026-10-09", source: "Store" }))).status).toBe(401);
     expect(expenseModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
+  it("scopes refund corrections to the owner and the exact previous entry", async () => {
+    signIn();
+    expenseModel.findOneAndUpdate.mockResolvedValue({});
+    const previous = { _id: "123456789012345678901234", cents: 1000, date: "2026-10-09", source: "Store" };
+    const target = { id: VICTIM_EXPENSE_ID, previous };
+    const edit = { ...target, action: "edit", amount: "4.25", date: previous.date, source: "Bank" };
+    expect((await PATCH(jsonRequest("PATCH", edit))).status).toBe(200);
+    expect((await PATCH(jsonRequest("PATCH", { ...target, action: "remove" }))).status).toBe(200);
+    for (const [filter] of expenseModel.findOneAndUpdate.mock.calls) {
+      expect(filter).toMatchObject({ _id: target.id, ...ownerFilter(), refunds: {
+        $elemMatch: { ...previous, date: new Date(previous.date) },
+      } });
+    }
+    const [[filter, update], [, removal]] = expenseModel.findOneAndUpdate.mock.calls;
+    expect(filter.$expr.$lte[0].$add).toContain(-575);
+    expect(update.$set["refunds.$.cents"]).toBe(425);
+    expect(removal).toEqual({ $pull: { refunds: { _id: previous._id } } });
+  });
+
+  it("rejects incomplete removal targets and unknown refund actions", async () => {
+    signIn();
+    for (const action of ["remove", "replace"]) {
+      expect((await PATCH(jsonRequest("PATCH", { id: VICTIM_EXPENSE_ID, action }))).status).toBe(400);
+    }
+    expect(expenseModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it("records refunds with an owner and atomic remaining-amount condition", async () => {
     signIn(); expenseModel.findOneAndUpdate.mockResolvedValue({});
     const res = await PATCH(jsonRequest("PATCH", { requestId: "a15c4f8c-7324-4db6-a665-51c9ad7a2531", id: VICTIM_EXPENSE_ID, amount: "10.25", date: "2026-10-09", source: "Store" }));
